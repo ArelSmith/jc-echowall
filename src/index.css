@@ -4,9 +4,41 @@
   body {
     font-family: "Plus Jakarta Sans", sans-serif;
     background-color: #faf7f2;
+    background-image: radial-gradient(#d6cfc2 1.3px, transparent 1.3px);
+    background-size: 22px 22px;
+    color: #292524;
+    overflow-x: hidden;
   }
 }
 
 .font-handwriting {
   font-family: "Caveat", cursive;
+}
+
+.washi-tape {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.22),
+    rgba(255, 255, 255, 0.22) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.82) translateY(16px);
+  }
+  65% {
+    transform: scale(1.04) translateY(-3px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-pop-in {
+  animation: popIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
