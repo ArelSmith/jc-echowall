@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { toPng } from "html-to-image";
 import { VERSES } from "../constants/cardOptions";
 import { useCreateEcho } from "../hooks/useEchoes";
 import Header from "../components/Header";

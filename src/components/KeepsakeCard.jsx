@@ -1,10 +1,9 @@
-import { Sparkles, Lock, Globe } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { CARD_THEMES } from "../constants/cardOptions";
 
 export function KeepsakeCard({
   ref,
   senderName,
-  visibility = "public",
   gratitude2026,
   hope2027,
   theme = "butter",

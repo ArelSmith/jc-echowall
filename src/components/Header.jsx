@@ -1,6 +1,4 @@
-import { Sparkles } from "lucide-react";
-
-export default function Header({ badgeText, title, subtitle }) {
+export default function Header({ title, subtitle }) {
   return (
     <div className="text-center mb-9">
       {title && (
