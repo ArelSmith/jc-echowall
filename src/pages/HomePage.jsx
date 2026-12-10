@@ -36,7 +36,7 @@ export default function HomePage() {
 
     try {
       const id = await createEcho({
-        senderName: formData.senderName.trim() || "JUser Anonim Nih!",
+        senderName: formData.senderName.trim() || "Anonim nih...",
         visibility: formData.visibility,
         gratitude2026: formData.gratitude2026.trim(),
         hope2027: formData.hope2027.trim(),
