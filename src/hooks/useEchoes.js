@@ -1,17 +1,71 @@
 import { useEffect, useState } from "react";
 import {
   collection,
-  addDoc,
-  doc,
-  getDoc,
   query,
   where,
   orderBy,
   limit,
   onSnapshot,
-  serverTimestamp,
 } from "firebase/firestore";
 import { db } from "../lib/firebase";
+
+export function usePublicEchoes(maxItems = 500) {
+  const [echoes, setEchoes] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let fallbackInterval = null;
+
+    const fetchViaApi = async () => {
+      try {
+        const res = await fetch("/api/echoes");
+        if (res.ok) {
+          const data = await res.json();
+          setEchoes(data.echoes || []);
+          setLoading(false);
+        }
+      } catch (err) {
+        console.error("API fallback error:", err);
+      }
+    };
+
+    const q = query(
+      collection(db, "echoes"),
+      where("visibility", "==", "public"),
+      orderBy("createdAt", "desc"),
+      limit(maxItems),
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        if (fallbackInterval) {
+          clearInterval(fallbackInterval);
+          fallbackInterval = null;
+        }
+        const items = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...d.data(),
+        }));
+        setEchoes(items);
+        setLoading(false);
+      },
+      () => {
+        fetchViaApi();
+        if (!fallbackInterval) {
+          fallbackInterval = setInterval(fetchViaApi, 5000);
+        }
+      },
+    );
+
+    return () => {
+      unsub();
+      if (fallbackInterval) clearInterval(fallbackInterval);
+    };
+  }, [maxItems]);
+
+  return { echoes, loading };
+}
 
 export function useCreateEcho() {
   const [submitting, setSubmitting] = useState(false);
@@ -19,11 +73,16 @@ export function useCreateEcho() {
   const createEcho = async (payload) => {
     setSubmitting(true);
     try {
-      const docRef = await addDoc(collection(db, "echoes"), {
-        ...payload,
-        createdAt: serverTimestamp(),
+      const res = await fetch("/api/echoes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       });
-      return docRef.id;
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Gagal menyimpan catatan.");
+      }
+      return data.id;
     } finally {
       setSubmitting(false);
     }
@@ -32,61 +91,30 @@ export function useCreateEcho() {
   return { createEcho, submitting };
 }
 
-export function usePublicEchoes(maxItems = 100) {
-  const [echoes, setEchoes] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const q = query(
-      collection(db, "echoes"),
-      where("visibility", "==", "public"),
-      orderBy("createdAt", "desc"),
-      limit(maxItems),
-    );
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const items = snapshot.docs.map((item) => ({
-          id: item.id,
-          ...item.data(),
-        }));
-        setEchoes(items);
-        setLoading(false);
-      },
-      (error) => {
-        console.error("Firestore wall error: ", error);
-        setLoading(false);
-      },
-    );
-
-    return () => unsubscribe();
-  }, [maxItems]);
-
-  return { echoes, loading };
-}
-
 export function useEchoDetail(id) {
   const [note, setNote] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(id));
 
   useEffect(() => {
     if (!id) return;
 
-    async function fetchNote() {
-      try {
-        const snap = await getDoc(doc(db, "echoes", id));
-        if (snap.exists()) {
-          setNote({ id: snap.id, ...snap.data() });
-        }
-      } catch (err) {
-        console.error("Failed to fetch echo detail: ", err);
-      } finally {
-        setLoading(false);
-      }
-    }
+    let isMounted = true;
 
-    fetchNote();
+    fetch(`/api/echoes?id=${encodeURIComponent(id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isMounted) setNote(data);
+      })
+      .catch(() => {
+        if (isMounted) setNote(null);
+      })
+      .finally(() => {
+        if (isMounted) setLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
   }, [id]);
 
   return { note, loading };
