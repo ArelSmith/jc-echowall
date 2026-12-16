@@ -9,7 +9,7 @@ import {
 } from "firebase/firestore";
 import { db } from "../lib/firebase";
 
-export function usePublicEchoes(maxItems = 500) {
+export function usePublicEchoes(session = "ibadah-1", maxItems = 500) {
   const [echoes, setEchoes] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -18,7 +18,9 @@ export function usePublicEchoes(maxItems = 500) {
 
     const fetchViaApi = async () => {
       try {
-        const res = await fetch("/api/echoes");
+        const res = await fetch(
+          `/api/echoes?session=${encodeURIComponent(session)}`,
+        );
         if (res.ok) {
           const data = await res.json();
           setEchoes(data.echoes || []);
@@ -32,6 +34,7 @@ export function usePublicEchoes(maxItems = 500) {
     const q = query(
       collection(db, "echoes"),
       where("visibility", "==", "public"),
+      where("session", "==", session),
       orderBy("createdAt", "desc"),
       limit(maxItems),
     );
@@ -62,7 +65,7 @@ export function usePublicEchoes(maxItems = 500) {
       unsub();
       if (fallbackInterval) clearInterval(fallbackInterval);
     };
-  }, [maxItems]);
+  }, [session, maxItems]);
 
   return { echoes, loading };
 }

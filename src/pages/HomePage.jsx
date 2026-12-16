@@ -6,6 +6,7 @@ import NoteForm from "../components/NoteForm";
 import NoteSuccessActions from "../components/NoteSuccessActions";
 import { KeepsakeCard } from "../components/KeepsakeCard";
 import { downloadCardAsPng } from "../utils/downloadCard";
+import { swalModal } from "../utils/swal";
 
 export default function HomePage() {
   const [formData, setFormData] = useState({
@@ -47,7 +48,12 @@ export default function HomePage() {
       setCreatedId(id);
     } catch (err) {
       console.error("Gagal kirim:", err);
-      alert("Gagal menyimpan catatan. Coba cek koneksi internetmu ya!");
+      swalModal.fire({
+        icon: "error",
+        title: "Gagal Menyimpan Catatan",
+        text: "Coba cek koneksi internetmu ya!",
+        confirmButtonText: "Oke",
+      });
     }
   };
 

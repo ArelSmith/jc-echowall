@@ -2,8 +2,8 @@ import { usePublicEchoes } from "../hooks/useEchoes";
 import WallHeader from "../components/WallHeader";
 import StickyNoteItem from "../components/StickyNoteItem";
 
-export default function WallPage() {
-  const { echoes } = usePublicEchoes(60);
+export default function WallPage({ session = "ibadah-1" }) {
+  const { echoes } = usePublicEchoes(session);
   const joinUrl =
     typeof window !== "undefined"
       ? window.location.origin

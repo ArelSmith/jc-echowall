@@ -1,117 +1,155 @@
+import {
+  DOC_ID_REGEX,
+  VALID_SESSIONS,
+  getActiveSession,
+  getAdminDb,
+} from "./_firebaseAdmin.js";
+
+const VALID_THEMES = new Set(["butter", "sky", "matcha", "peach", "lilac"]);
+const VALID_STICKERS = new Set([
+  "✨",
+  "🙏",
+  "🤍",
+  "🔥",
+  "🕊️",
+  "⭐",
+  "😊",
+  "🌈",
+]);
+
+const MAX_SENDER_NAME = 24;
+const MAX_GRATITUDE = 95;
+const MAX_HOPE = 95;
+const MAX_VERSE = 220;
+
+function formatEchoDoc(id, data = {}) {
+  return {
+    id,
+    senderName: typeof data.senderName === "string" ? data.senderName : "",
+    session: VALID_SESSIONS.has(data.session) ? data.session : "ibadah-1",
+    visibility: data.visibility === "private" ? "private" : "public",
+    gratitude2026:
+      typeof data.gratitude2026 === "string" ? data.gratitude2026 : "",
+    hope2027: typeof data.hope2027 === "string" ? data.hope2027 : "",
+    theme: VALID_THEMES.has(data.theme) ? data.theme : "butter",
+    sticker: VALID_STICKERS.has(data.sticker) ? data.sticker : "✨",
+    verse: typeof data.verse === "string" ? data.verse : "",
+  };
+}
+
 export default async function handler(req, res) {
-  const projectId = process.env.VITE_FIREBASE_PROJECT_ID;
-  const apiKey = process.env.VITE_FIREBASE_API_KEY;
-  const baseUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/echoes?key=${apiKey}`;
+  let db;
+  try {
+    db = getAdminDb();
+  } catch (err) {
+    console.error("Firebase Admin init error:", err);
+    return res.status(500).json({ error: "Terjadi kesalahan pada server." });
+  }
 
   if (req.method === "POST") {
     try {
-      const {
+      const body = req.body || {};
+
+      const rawSender =
+        typeof body.senderName === "string" ? body.senderName.trim() : "";
+      const senderName = rawSender || "JC Youth";
+      if (senderName.length > MAX_SENDER_NAME) {
+        return res
+          .status(400)
+          .json({ error: `Nama maksimal ${MAX_SENDER_NAME} karakter.` });
+      }
+
+      const gratitude2026 =
+        typeof body.gratitude2026 === "string"
+          ? body.gratitude2026.trim()
+          : "";
+      if (!gratitude2026 || gratitude2026.length > MAX_GRATITUDE) {
+        return res.status(400).json({
+          error: `Syukur 2026 wajib diisi (maksimal ${MAX_GRATITUDE} karakter).`,
+        });
+      }
+
+      const hope2027 =
+        typeof body.hope2027 === "string" ? body.hope2027.trim() : "";
+      if (!hope2027 || hope2027.length > MAX_HOPE) {
+        return res.status(400).json({
+          error: `Harapan 2027 wajib diisi (maksimal ${MAX_HOPE} karakter).`,
+        });
+      }
+
+      const verse = typeof body.verse === "string" ? body.verse.trim() : "";
+      if (verse.length > MAX_VERSE) {
+        return res
+          .status(400)
+          .json({ error: `Ayat maksimal ${MAX_VERSE} karakter.` });
+      }
+
+      const visibility =
+        body.visibility === "private" ? "private" : "public";
+      const theme = VALID_THEMES.has(body.theme) ? body.theme : "butter";
+      const sticker = VALID_STICKERS.has(body.sticker) ? body.sticker : "✨";
+
+      const activeSession = await getActiveSession(db);
+      const session = VALID_SESSIONS.has(activeSession)
+        ? activeSession
+        : "ibadah-1";
+
+      const docRef = await db.collection("echoes").add({
         senderName,
+        session,
         visibility,
         gratitude2026,
         hope2027,
         theme,
         sticker,
         verse,
-      } = req.body;
-
-      const firestorePayload = {
-        fields: {
-          senderName: { stringValue: String(senderName || "JC Youth") },
-          visibility: {
-            stringValue: visibility === "private" ? "private" : "public",
-          },
-          gratitude2026: { stringValue: String(gratitude2026 || "") },
-          hope2027: { stringValue: String(hope2027 || "") },
-          theme: { stringValue: String(theme || "butter") },
-          sticker: { stringValue: String(sticker || "✨") },
-          verse: { stringValue: String(verse || "") },
-          createdAt: { timestampValue: new Date().toISOString() },
-        },
-      };
-
-      const response = await fetch(baseUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(firestorePayload),
+        createdAt: new Date(),
       });
 
-      const data = await response.json();
-      if (!response.ok) {
-        return res
-          .status(response.status)
-          .json({ error: data.error?.message || "Firestore error" });
-      }
-
-      const docId = data.name.split("/").pop();
-      return res.status(200).json({ id: docId });
+      return res.status(200).json({ id: docRef.id });
     } catch (err) {
-      return res.status(500).json({ error: err.message });
+      console.error("POST /api/echoes error:", err);
+      return res.status(500).json({ error: "Terjadi kesalahan pada server." });
     }
   }
 
   if (req.method === "GET") {
     try {
-      const { id } = req.query;
-      if (id) {
-        const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/echoes/${id}?key=${apiKey}`;
-        const response = await fetch(docUrl);
-        if (!response.ok) return res.status(404).json({ error: "Not found" });
-        const doc = await response.json();
-        return res.status(200).json({
-          id,
-          senderName: doc.fields.senderName?.stringValue || "",
-          visibility: doc.fields.visibility?.stringValue || "public",
-          gratitude2026: doc.fields.gratitude2026?.stringValue || "",
-          hope2027: doc.fields.hope2027?.stringValue || "",
-          theme: doc.fields.theme?.stringValue || "butter",
-          sticker: doc.fields.sticker?.stringValue || "✨",
-          verse: doc.fields.verse?.stringValue || "",
-        });
+      const { id, session } = req.query || {};
+
+      if (id !== undefined) {
+        if (typeof id !== "string" || !DOC_ID_REGEX.test(id)) {
+          return res.status(400).json({ error: "Invalid ID" });
+        }
+
+        const snap = await db.collection("echoes").doc(id).get();
+        if (!snap.exists) {
+          return res.status(404).json({ error: "Not found" });
+        }
+
+        return res.status(200).json(formatEchoDoc(snap.id, snap.data()));
       }
 
-      const queryUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:runQuery?key=${apiKey}`;
-      const response = await fetch(queryUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: "echoes" }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: "visibility" },
-                op: "EQUAL",
-                value: { stringValue: "public" },
-              },
-            },
-            orderBy: [
-              { field: { fieldPath: "createdAt" }, direction: "DESCENDING" },
-            ],
-            limit: 500,
-          },
-        }),
-      });
+      const targetSession = VALID_SESSIONS.has(session)
+        ? session
+        : "ibadah-1";
 
-      const rows = await response.json();
-      const echoes = rows
-        .filter((r) => r.document)
-        .map((r) => {
-          const f = r.document.fields;
-          return {
-            id: r.document.name.split("/").pop(),
-            senderName: f.senderName?.stringValue || "",
-            visibility: f.visibility?.stringValue || "public",
-            gratitude2026: f.gratitude2026?.stringValue || "",
-            hope2027: f.hope2027?.stringValue || "",
-            theme: f.theme?.stringValue || "butter",
-            sticker: f.sticker?.stringValue || "✨",
-            verse: f.verse?.stringValue || "",
-          };
-        });
+      const snapshot = await db
+        .collection("echoes")
+        .where("visibility", "==", "public")
+        .where("session", "==", targetSession)
+        .orderBy("createdAt", "desc")
+        .limit(500)
+        .get();
+
+      const echoes = snapshot.docs.map((doc) =>
+        formatEchoDoc(doc.id, doc.data()),
+      );
 
       return res.status(200).json({ echoes });
     } catch (err) {
-      return res.status(500).json({ error: err.message });
+      console.error("GET /api/echoes error:", err);
+      return res.status(500).json({ error: "Terjadi kesalahan pada server." });
     }
   }
 
