@@ -206,13 +206,10 @@ export default function AdminPage() {
     setBusyNoteId(item.id);
     setErrorMsg("");
     try {
-      const res = await fetch(
-        `/api/admin?id=${encodeURIComponent(item.id)}`,
-        {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${adminToken}` },
-        },
-      );
+      const res = await fetch(`/api/admin?id=${encodeURIComponent(item.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || "Gagal menghapus catatan.");
@@ -350,7 +347,9 @@ export default function AdminPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? "Sembunyikan password" : "Lihat password"}
+                  aria-label={
+                    showPassword ? "Sembunyikan password" : "Lihat password"
+                  }
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-900 cursor-pointer"
                 >
                   {showPassword ? (
@@ -390,7 +389,8 @@ export default function AdminPage() {
               <Sparkles className="w-6 h-6 text-amber-500" /> Admin • EchoWall
             </h1>
             <p className="text-xs font-medium text-stone-500 mt-0.5">
-              Atur sesi ibadah aktif & kelola seluruh pesan Ibadah 1 dan Ibadah 2
+              Atur sesi ibadah aktif & kelola seluruh pesan Ibadah 1 dan Ibadah
+              2
             </p>
           </div>
 
@@ -662,9 +662,7 @@ export default function AdminPage() {
                               type="button"
                               disabled={isBusy}
                               title={
-                                isPublic
-                                  ? "Jadikan Private"
-                                  : "Jadikan Public"
+                                isPublic ? "Jadikan Private" : "Jadikan Public"
                               }
                               onClick={() =>
                                 handleUpdateNote(item.id, {
