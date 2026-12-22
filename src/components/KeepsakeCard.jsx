@@ -23,8 +23,8 @@ export function KeepsakeCard({
         }}
         className="w-85 sm:w-90 aspect-9/16 px-6 py-14 flex flex-col items-center justify-between select-none overflow-hidden border border-stone-200/80"
       >
-        <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-200 border-2 border-stone-900 text-stone-900 text-[10px] font-extrabold tracking-wide shadow-[2px_2px_0px_#1c1917]">
-          <Sparkles className="w-3 h-3" /> JC • KEEPSAKE CAPSULE
+        <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-200 border-2 border-stone-900 text-stone-900 text-[10px] font-extrabold tracking-wide whitespace-nowrap shadow-[2px_2px_0px_#1c1917]">
+          <Sparkles className="w-3 h-3 shrink-0" /> JC • KEEPSAKE CAPSULE
         </div>
 
         <div
@@ -35,8 +35,8 @@ export function KeepsakeCard({
           />
 
           <div className="flex items-center justify-between text-[10px] font-extrabold tracking-wider uppercase opacity-75">
-            <span className="flex items-center gap-1">
-              <Sparkles className="w-3 h-3" /> JC • Keepsake Capsule
+            <span className="flex items-center gap-1 whitespace-nowrap">
+              <Sparkles className="w-3 h-3 shrink-0" /> JC • Keepsake Capsule
             </span>
           </div>
 
@@ -72,17 +72,17 @@ export function KeepsakeCard({
             </div>
           </div>
 
-          <div className="pt-2.5 border-t-2 border-dashed border-current/20 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <div>
+          <div className="pt-2.5 border-t-2 border-dashed border-current/20 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
                 <p className="text-[9px] uppercase tracking-wider font-bold opacity-60">
                   Written by
                 </p>
-                <p className="font-extrabold text-xs">
+                <p className="font-extrabold text-xs leading-snug wrap-break-word">
                   {senderName?.trim() || "JC Youth"}
                 </p>
               </div>
-              <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-white/60 border border-current/10">
+              <span className="shrink-0 whitespace-nowrap text-[9px] font-bold px-2 py-0.5 rounded-full bg-white/60 border border-current/10">
                 #EchoesInto2027
               </span>
             </div>
