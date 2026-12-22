@@ -15,8 +15,6 @@ import {
 } from "lucide-react";
 import { swalDanger, swalToast } from "../utils/swal";
 
-const STORAGE_KEY = "jc_echowall_admin_token";
-
 function formatTime(iso) {
   if (!iso) return "";
   try {
@@ -32,9 +30,7 @@ function formatTime(iso) {
 }
 
 export default function AdminPage() {
-  const [adminToken, setAdminToken] = useState(
-    () => sessionStorage.getItem(STORAGE_KEY) || "",
-  );
+  const [authState, setAuthState] = useState("checking");
   const [passwordInput, setPasswordInput] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState("");
@@ -51,19 +47,19 @@ export default function AdminPage() {
   const [sessionFilter, setSessionFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const fetchAdminData = useCallback(async (token) => {
-    if (!token) return;
+  const fetchAdminData = useCallback(async ({ silentAuthError = false } = {}) => {
     setLoading(true);
     setErrorMsg("");
     try {
       const res = await fetch("/api/admin", {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: "same-origin",
       });
       if (res.status === 401) {
-        sessionStorage.removeItem(STORAGE_KEY);
-        setAdminToken("");
-        setLoginError("Sesi login berakhir, silakan masukkan password lagi.");
-        return;
+        setAuthState("unauthenticated");
+        if (!silentAuthError) {
+          setLoginError("Sesi login berakhir, silakan masukkan password lagi.");
+        }
+        return false;
       }
       const data = await res.json();
       if (!res.ok) {
@@ -71,25 +67,28 @@ export default function AdminPage() {
       }
       setActiveSession(data.activeSession || "ibadah-1");
       setEchoes(data.echoes || []);
+      setAuthState("authenticated");
+      return true;
     } catch (err) {
       setErrorMsg(err.message);
+      setAuthState((prev) => (prev === "checking" ? "unauthenticated" : prev));
+      return false;
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!adminToken) return;
     let active = true;
     (async () => {
       if (active) {
-        await fetchAdminData(adminToken);
+        await fetchAdminData({ silentAuthError: true });
       }
     })();
     return () => {
       active = false;
     };
-  }, [adminToken, fetchAdminData]);
+  }, [fetchAdminData]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -99,17 +98,17 @@ export default function AdminPage() {
     try {
       const res = await fetch("/api/admin", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "login", password: passwordInput }),
       });
       const data = await res.json();
-      if (!res.ok || !data.token) {
+      if (!res.ok) {
         setLoginError(data.error || "Password salah.");
         return;
       }
-      sessionStorage.setItem(STORAGE_KEY, data.token);
-      setAdminToken(data.token);
       setPasswordInput("");
+      await fetchAdminData();
     } catch {
       setLoginError("Gagal menghubungi server.");
     } finally {
@@ -117,9 +116,18 @@ export default function AdminPage() {
     }
   };
 
-  const handleLogout = () => {
-    sessionStorage.removeItem(STORAGE_KEY);
-    setAdminToken("");
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/admin", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "logout" }),
+      });
+    } catch {
+      // Clear local UI state even if logout request fails.
+    }
+    setAuthState("unauthenticated");
     setEchoes([]);
     setLoginError("");
   };
@@ -131,9 +139,9 @@ export default function AdminPage() {
     try {
       const res = await fetch("/api/admin", {
         method: "PATCH",
+        credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({ type: "session", activeSession: nextSession }),
       });
@@ -160,9 +168,9 @@ export default function AdminPage() {
     try {
       const res = await fetch("/api/admin", {
         method: "PATCH",
+        credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({ type: "note", id, ...patch }),
       });
@@ -208,7 +216,7 @@ export default function AdminPage() {
     try {
       const res = await fetch(`/api/admin?id=${encodeURIComponent(item.id)}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${adminToken}` },
+        credentials: "same-origin",
       });
       const data = await res.json();
       if (!res.ok) {
@@ -260,7 +268,7 @@ export default function AdminPage() {
         `/api/admin?session=${encodeURIComponent(targetSession)}`,
         {
           method: "DELETE",
-          headers: { Authorization: `Bearer ${adminToken}` },
+          credentials: "same-origin",
         },
       );
       const data = await res.json();
@@ -302,7 +310,19 @@ export default function AdminPage() {
     });
   }, [echoes, sessionFilter, searchQuery]);
 
-  if (!adminToken) {
+  if (authState === "checking") {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="bg-white border-2 border-stone-900 rounded-3xl px-8 py-6 shadow-[5px_6px_0px_#1c1917]">
+          <p className="text-xs font-extrabold text-stone-700">
+            Memeriksa sesi admin...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (authState !== "authenticated") {
     return (
       <div className="min-h-screen flex items-center justify-center p-4">
         <div className="w-full max-w-sm bg-white border-2 border-stone-900 rounded-3xl p-7 shadow-[5px_6px_0px_#1c1917]">
@@ -413,7 +433,7 @@ export default function AdminPage() {
             </a>
             <button
               type="button"
-              onClick={() => fetchAdminData(adminToken)}
+              onClick={() => fetchAdminData()}
               disabled={loading}
               className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl bg-amber-200 border-2 border-stone-900 text-stone-900 hover:bg-amber-300 transition cursor-pointer disabled:opacity-50"
             >

@@ -1,8 +1,10 @@
 import {
   DOC_ID_REGEX,
   VALID_SESSIONS,
+  createRateLimiter,
   getActiveSession,
   getAdminDb,
+  getClientIp,
 } from "./_firebaseAdmin.js";
 
 const VALID_THEMES = new Set(["butter", "sky", "matcha", "peach", "lilac"]);
@@ -16,11 +18,39 @@ const VALID_STICKERS = new Set([
   "😊",
   "🌈",
 ]);
+const DEFAULT_VERSE =
+  "“Tuhan memberkati engkau dan melindungi engkau.” — Bilangan 6:24";
+const VALID_VERSES = new Set([
+  DEFAULT_VERSE,
+  "“Sebab Aku ini mengetahui rancangan-rancangan apa yang ada pada-Ku mengenai kamu, yaitu rancangan damai sejahtera.” — Yeremia 29:11",
+  "“Bersukacitalah dalam pengharapan, sabarlah dalam kesesakan, dan bertekunlah dalam doa!” — Roma 12:12",
+  "“Segala perkara dapat kutanggung di dalam Dia yang memberi kekuatan kepadaku.” — Filipi 4:13",
+  "“Serahkanlah segala kekuatiranmu kepada-Nya, sebab Ia yang memelihara kamu.” — 1 Petrus 5:7",
+  "“Jangan seorangpun menganggap engkau rendah karena engkau muda. Jadilah teladan bagi orang-orang percaya.” — 1 Timotius 4:12",
+]);
 
 const MAX_SENDER_NAME = 24;
 const MAX_GRATITUDE = 95;
 const MAX_HOPE = 95;
-const MAX_VERSE = 220;
+
+// Generous limit per IP because attendees often share church WiFi NAT.
+const createEchoLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+});
+
+function sanitizeText(value, { allowNewlines = false } = {}) {
+  if (typeof value !== "string") return "";
+  let cleaned = value.replace(/\r\n?/g, "\n");
+  // eslint-disable-next-line no-control-regex
+  cleaned = cleaned.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+  if (allowNewlines) {
+    cleaned = cleaned.replace(/\n{3,}/g, "\n\n");
+  } else {
+    cleaned = cleaned.replace(/\n+/g, " ");
+  }
+  return cleaned.trim();
+}
 
 function formatEchoDoc(id, data = {}) {
   return {
@@ -48,10 +78,21 @@ export default async function handler(req, res) {
 
   if (req.method === "POST") {
     try {
-      const body = req.body || {};
+      const clientIp = getClientIp(req);
+      const limitResult = createEchoLimiter.hit(clientIp);
+      if (!limitResult.allowed) {
+        res.setHeader("Retry-After", String(limitResult.retryAfterSec));
+        return res.status(429).json({
+          error: "Terlalu banyak kiriman dalam waktu singkat. Coba lagi sebentar ya.",
+        });
+      }
 
-      const rawSender =
-        typeof body.senderName === "string" ? body.senderName.trim() : "";
+      const body =
+        req.body && typeof req.body === "object" && !Array.isArray(req.body)
+          ? req.body
+          : {};
+
+      const rawSender = sanitizeText(body.senderName);
       const senderName = rawSender || "JC Youth";
       if (senderName.length > MAX_SENDER_NAME) {
         return res
@@ -59,33 +100,32 @@ export default async function handler(req, res) {
           .json({ error: `Nama maksimal ${MAX_SENDER_NAME} karakter.` });
       }
 
-      const gratitude2026 =
-        typeof body.gratitude2026 === "string"
-          ? body.gratitude2026.trim()
-          : "";
+      const gratitude2026 = sanitizeText(body.gratitude2026, {
+        allowNewlines: true,
+      });
       if (!gratitude2026 || gratitude2026.length > MAX_GRATITUDE) {
         return res.status(400).json({
           error: `Syukur 2026 wajib diisi (maksimal ${MAX_GRATITUDE} karakter).`,
         });
       }
 
-      const hope2027 =
-        typeof body.hope2027 === "string" ? body.hope2027.trim() : "";
+      const hope2027 = sanitizeText(body.hope2027, { allowNewlines: true });
       if (!hope2027 || hope2027.length > MAX_HOPE) {
         return res.status(400).json({
           error: `Harapan 2027 wajib diisi (maksimal ${MAX_HOPE} karakter).`,
         });
       }
 
-      const verse = typeof body.verse === "string" ? body.verse.trim() : "";
-      if (verse.length > MAX_VERSE) {
-        return res
-          .status(400)
-          .json({ error: `Ayat maksimal ${MAX_VERSE} karakter.` });
+      let verse = DEFAULT_VERSE;
+      if (typeof body.verse === "string" && body.verse.trim()) {
+        const candidateVerse = body.verse.trim();
+        if (!VALID_VERSES.has(candidateVerse)) {
+          return res.status(400).json({ error: "Ayat berkat tidak valid." });
+        }
+        verse = candidateVerse;
       }
 
-      const visibility =
-        body.visibility === "private" ? "private" : "public";
+      const visibility = body.visibility === "private" ? "private" : "public";
       const theme = VALID_THEMES.has(body.theme) ? body.theme : "butter";
       const sticker = VALID_STICKERS.has(body.sticker) ? body.sticker : "✨";
 
@@ -118,6 +158,7 @@ export default async function handler(req, res) {
       const { id, session } = req.query || {};
 
       if (id !== undefined) {
+        res.setHeader("Cache-Control", "no-store");
         if (typeof id !== "string" || !DOC_ID_REGEX.test(id)) {
           return res.status(400).json({ error: "Invalid ID" });
         }

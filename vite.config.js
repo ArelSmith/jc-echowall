@@ -5,11 +5,29 @@ import tailwindcss from "@tailwindcss/vite";
 import echoesHandler from "./api/echoes.js";
 import adminHandler from "./api/admin.js";
 
+const MAX_BODY_BYTES = 64 * 1024;
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let rawBody = "";
-    req.on("data", (chunk) => (rawBody += chunk));
+    let byteLength = 0;
+    let aborted = false;
+
+    req.on("data", (chunk) => {
+      if (aborted) return;
+      byteLength += chunk.length;
+      if (byteLength > MAX_BODY_BYTES) {
+        aborted = true;
+        const err = new Error("Payload too large");
+        err.statusCode = 413;
+        req.destroy();
+        reject(err);
+        return;
+      }
+      rawBody += chunk;
+    });
     req.on("end", () => {
+      if (aborted) return;
       if (!rawBody) return resolve({});
       try {
         resolve(JSON.parse(rawBody));
@@ -17,7 +35,9 @@ function readJsonBody(req) {
         reject(err);
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (!aborted) reject(err);
+    });
   });
 }
 
@@ -29,10 +49,15 @@ function wrapApiHandler(handler) {
     if (req.method === "POST" || req.method === "PATCH" || req.method === "PUT") {
       try {
         req.body = await readJsonBody(req);
-      } catch {
-        res.statusCode = 400;
+      } catch (err) {
+        const isTooLarge = err?.statusCode === 413;
+        res.statusCode = isTooLarge ? 413 : 400;
         res.setHeader("Content-Type", "application/json");
-        return res.end(JSON.stringify({ error: "Invalid JSON body" }));
+        return res.end(
+          JSON.stringify({
+            error: isTooLarge ? "Payload too large" : "Invalid JSON body",
+          }),
+        );
       }
     } else {
       req.body = {};
@@ -69,6 +94,7 @@ function localEchoesApiPlugin(env) {
         "FIREBASE_SERVICE_ACCOUNT",
         "ADMIN_PASSWORD_HASH",
         "ADMIN_PASSWORD",
+        "ADMIN_SESSION_SECRET",
       ]) {
         if (env[key] && !process.env[key]) {
           process.env[key] = env[key];

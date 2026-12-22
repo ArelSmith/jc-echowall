@@ -1,16 +1,30 @@
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
+import { FieldPath } from "firebase-admin/firestore";
 import {
   DOC_ID_REGEX,
   VALID_SESSIONS,
+  createRateLimiter,
   getActiveSession,
   getAdminDb,
+  getClientIp,
 } from "./_firebaseAdmin.js";
 
-const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+const COOKIE_NAME = "jc_admin_session";
+const TOKEN_TTL_SEC = 12 * 60 * 60;
+const TOKEN_TTL_MS = TOKEN_TTL_SEC * 1000;
+const DELETE_BATCH_SIZE = 450;
+
+const loginFailLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+});
 
 function getSigningSecret() {
-  const seed = process.env.ADMIN_PASSWORD_HASH || process.env.ADMIN_PASSWORD;
+  const seed =
+    process.env.ADMIN_SESSION_SECRET ||
+    process.env.ADMIN_PASSWORD_HASH ||
+    process.env.ADMIN_PASSWORD;
   if (!seed) return null;
   return crypto
     .createHash("sha256")
@@ -64,12 +78,12 @@ function verifyAdminToken(token) {
   }
 }
 
-function verifyAdminPassword(password) {
+async function verifyAdminPassword(password) {
   if (!password || typeof password !== "string") return false;
 
   const hash = process.env.ADMIN_PASSWORD_HASH;
   if (hash) {
-    return bcrypt.compareSync(password, hash);
+    return bcrypt.compare(password, hash);
   }
 
   const plain = process.env.ADMIN_PASSWORD;
@@ -82,16 +96,48 @@ function verifyAdminPassword(password) {
   return false;
 }
 
-function isAuthorized(req) {
-  const authHeader = req.headers?.authorization;
-  if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
-    const token = authHeader.slice(7).trim();
-    if (verifyAdminToken(token)) return true;
+function parseCookieHeader(cookieHeader) {
+  const cookies = {};
+  if (typeof cookieHeader !== "string" || !cookieHeader) return cookies;
+  for (const part of cookieHeader.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    try {
+      cookies[key] = decodeURIComponent(val);
+    } catch {
+      cookies[key] = val;
+    }
   }
+  return cookies;
+}
 
-  const headerPassword = req.headers?.["x-admin-password"];
-  if (verifyAdminPassword(headerPassword)) return true;
+function isSecureRequest(req) {
+  const proto = req.headers?.["x-forwarded-proto"];
+  if (typeof proto === "string") {
+    return proto.split(",")[0].trim() === "https";
+  }
+  return Boolean(req.socket?.encrypted) || process.env.VERCEL === "1";
+}
 
+function buildCookieString(value, maxAge, secure) {
+  const parts = [
+    `${COOKIE_NAME}=${encodeURIComponent(value)}`,
+    "HttpOnly",
+    "Path=/api/admin",
+    "SameSite=Strict",
+    `Max-Age=${maxAge}`,
+  ];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function isAuthorized(req) {
+  const cookies = parseCookieHeader(req.headers?.cookie);
+  if (verifyAdminToken(cookies[COOKIE_NAME])) {
+    return true;
+  }
   return false;
 }
 
@@ -110,19 +156,60 @@ function serializeCreatedAt(value) {
 }
 
 export default async function handler(req, res) {
-  if (req.method === "POST" && req.body?.action === "login") {
-    if (!process.env.ADMIN_PASSWORD_HASH && !process.env.ADMIN_PASSWORD) {
-      console.error("Admin auth env var is not configured.");
-      return res
-        .status(500)
+  res.setHeader("Cache-Control", "no-store");
+
+  if (req.method === "POST") {
+    const body =
+      req.body && typeof req.body === "object" && !Array.isArray(req.body)
+        ? req.body
+        : {};
+
+    if (body.action === "logout") {
+      res.setHeader(
+        "Set-Cookie",
+        buildCookieString("", 0, isSecureRequest(req)),
+      );
+      return res.status(200).json({ ok: true });
+    }
+
+    if (body.action === "login") {
+      if (!process.env.ADMIN_PASSWORD_HASH && !process.env.ADMIN_PASSWORD) {
+        console.error("Admin auth env var is not configured.");
+        return res
+          .status(500)
           .json({ error: "Konfigurasi admin server belum lengkap." });
+      }
+
+      const clientIp = getClientIp(req);
+      const checkResult = loginFailLimiter.check(clientIp);
+      if (!checkResult.allowed) {
+        res.setHeader("Retry-After", String(checkResult.retryAfterSec));
+        return res.status(429).json({
+          error:
+            "Terlalu banyak percobaan login gagal. Coba lagi beberapa menit lagi.",
+        });
+      }
+
+      const isValid = await verifyAdminPassword(body.password);
+      if (!isValid) {
+        loginFailLimiter.hit(clientIp);
+        return res.status(401).json({ error: "Password salah." });
+      }
+
+      loginFailLimiter.reset(clientIp);
+      const token = createAdminToken();
+      if (!token) {
+        return res
+          .status(500)
+          .json({ error: "Gagal membuat sesi admin." });
+      }
+
+      res.setHeader(
+        "Set-Cookie",
+        buildCookieString(token, TOKEN_TTL_SEC, isSecureRequest(req)),
+      );
+      return res.status(200).json({ ok: true });
     }
-    const isValid = verifyAdminPassword(req.body?.password);
-    if (!isValid) {
-      return res.status(401).json({ error: "Password salah." });
-    }
-    const token = createAdminToken();
-    return res.status(200).json({ ok: true, token });
   }
 
   if (!isAuthorized(req)) {
@@ -174,11 +261,17 @@ export default async function handler(req, res) {
 
   if (req.method === "PATCH") {
     try {
-      const { type } = req.body || {};
+      const body =
+        req.body && typeof req.body === "object" && !Array.isArray(req.body)
+          ? req.body
+          : {};
+      const { type } = body;
 
       if (type === "session") {
-        const nextSession =
-          req.body.activeSession === "ibadah-2" ? "ibadah-2" : "ibadah-1";
+        if (!VALID_SESSIONS.has(body.activeSession)) {
+          return res.status(400).json({ error: "Sesi ibadah tidak valid." });
+        }
+        const nextSession = body.activeSession;
         await db
           .collection("settings")
           .doc("wall")
@@ -193,7 +286,7 @@ export default async function handler(req, res) {
       }
 
       if (type === "note") {
-        const { id, session, visibility } = req.body || {};
+        const { id, session, visibility } = body;
         if (typeof id !== "string" || !DOC_ID_REGEX.test(id)) {
           return res.status(400).json({ error: "Note ID tidak valid." });
         }
@@ -233,26 +326,44 @@ export default async function handler(req, res) {
       const { id, session } = req.query || {};
 
       if (VALID_SESSIONS.has(session)) {
-        const snapshot = await db.collection("echoes").limit(500).get();
-        const matchingDocs = snapshot.docs.filter((doc) => {
-          const docSession =
-            doc.data()?.session === "ibadah-2" ? "ibadah-2" : "ibadah-1";
-          return docSession === session;
-        });
+        let lastId = null;
+        let deletedCount = 0;
 
-        if (matchingDocs.length === 0) {
-          return res.status(200).json({ ok: true, session, deletedCount: 0 });
+        while (true) {
+          let q = db
+            .collection("echoes")
+            .select("session")
+            .orderBy(FieldPath.documentId())
+            .limit(500);
+
+          if (lastId) {
+            q = q.startAfter(lastId);
+          }
+
+          const snapshot = await q.get();
+          if (snapshot.empty) break;
+
+          const matchingDocs = snapshot.docs.filter((doc) => {
+            const docSession =
+              doc.data()?.session === "ibadah-2" ? "ibadah-2" : "ibadah-1";
+            return docSession === session;
+          });
+
+          for (let i = 0; i < matchingDocs.length; i += DELETE_BATCH_SIZE) {
+            const batch = db.batch();
+            const slice = matchingDocs.slice(i, i + DELETE_BATCH_SIZE);
+            for (const doc of slice) {
+              batch.delete(doc.ref);
+            }
+            await batch.commit();
+            deletedCount += slice.length;
+          }
+
+          if (snapshot.size < 500) break;
+          lastId = snapshot.docs[snapshot.docs.length - 1].id;
         }
 
-        const batch = db.batch();
-        for (const doc of matchingDocs) {
-          batch.delete(doc.ref);
-        }
-        await batch.commit();
-
-        return res
-          .status(200)
-          .json({ ok: true, session, deletedCount: matchingDocs.length });
+        return res.status(200).json({ ok: true, session, deletedCount });
       }
 
       if (typeof id !== "string" || !DOC_ID_REGEX.test(id)) {
