@@ -8,6 +8,7 @@ import {
   getActiveSession,
   getAdminDb,
   getClientIp,
+  setCachedActiveSession,
 } from "./_firebaseAdmin.js";
 
 const COOKIE_NAME = "jc_admin_session";
@@ -227,7 +228,7 @@ export default async function handler(req, res) {
   if (req.method === "GET") {
     try {
       const [activeSession, snapshot] = await Promise.all([
-        getActiveSession(db),
+        getActiveSession(db, { bypassCache: true }),
         db
           .collection("echoes")
           .orderBy("createdAt", "desc")
@@ -282,6 +283,7 @@ export default async function handler(req, res) {
             },
             { merge: true },
           );
+        setCachedActiveSession(nextSession);
         return res.status(200).json({ activeSession: nextSession });
       }
 

@@ -33,10 +33,10 @@ const MAX_SENDER_NAME = 24;
 const MAX_GRATITUDE = 95;
 const MAX_HOPE = 95;
 
-// Generous limit per IP because attendees often share church WiFi NAT.
+// Generous limit per IP because ~300 attendees may share church WiFi NAT.
 const createEchoLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  max: 60,
+  max: 400,
 });
 
 function sanitizeText(value, { allowNewlines = false } = {}) {

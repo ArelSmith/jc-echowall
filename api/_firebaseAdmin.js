@@ -29,14 +29,34 @@ export function getAdminDb() {
   return getFirestore();
 }
 
-export async function getActiveSession(db) {
+const SESSION_CACHE_TTL_MS = 5 * 1000;
+let cachedSession = { value: "ibadah-1", expiresAt: 0 };
+
+export function setCachedActiveSession(session) {
+  if (VALID_SESSIONS.has(session)) {
+    cachedSession = {
+      value: session,
+      expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+    };
+  }
+}
+
+export async function getActiveSession(db, { bypassCache = false } = {}) {
+  if (!bypassCache && Date.now() < cachedSession.expiresAt) {
+    return cachedSession.value;
+  }
+
   try {
     const snap = await db.collection("settings").doc("wall").get();
-    if (!snap.exists) return "ibadah-1";
-    const session = snap.data()?.activeSession;
-    return VALID_SESSIONS.has(session) ? session : "ibadah-1";
+    const session = snap.exists ? snap.data()?.activeSession : null;
+    const valid = VALID_SESSIONS.has(session) ? session : "ibadah-1";
+    cachedSession = {
+      value: valid,
+      expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+    };
+    return valid;
   } catch {
-    return "ibadah-1";
+    return cachedSession.value;
   }
 }
 
